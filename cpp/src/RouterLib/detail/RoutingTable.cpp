@@ -4,6 +4,64 @@
 #include <fstream>
 #include <sstream>
 #include <spdlog/spdlog.h>
+#include <unordered_map>
+#include <array>
+#include <bit>
+#include <cstdint>
+
+static uint32_t key(uint32_t addr, int len) {
+        return len == 0 ? 0 : addr >> (32 - len);
+}
+
+struct Route {
+    uint32_t gateway;
+    std::string iface;
+};
+
+class HashLPM {
+    public:
+        std::array<std::unordered_map<uint32_t, RoutingEntry>, 33> tables_;
+        uint64_t present_ = 0;
+        void insert(uint32_t prefix, int len, RoutingEntry r) {
+            tables_[len][key(prefix, len)] = r;
+            present_ |= (1ull << len);
+        }
+
+        const RoutingEntry* lookup(uint32_t addr) const {
+            uint64_t mask = present_;
+            while (mask) {
+                int len = 63 - std::countl_zero(mask);   // highest set bit = longest length
+                auto& t = tables_[len];
+                auto it = t.find(key(addr, len));
+                if (it != t.end()) return &it->second;
+                mask &= ~(1ull << len);                  // try the next shorter length
+            }
+            return nullptr;
+        }
+
+        bool erase(uint32_t prefix, int len) {
+            bool removed = tables_[len].erase(key(prefix, len)) > 0;
+            if (tables_[len].empty()) present_ &= ~(1ull << len);
+            return removed;
+        }
+
+};
+
+std::optional<int> mask_to_len(uint32_t mask) {
+    int len = std::popcount(mask);
+    // Rebuild the canonical mask for this length and compare.
+    uint32_t expected = len ? (~0u << (32 - len)) : 0;
+    if (mask != expected) return std::nullopt;   // e.g. 255.0.255.0 is invalid
+    return len;
+}
+
+
+bool add_route(HashLPM& t, const RoutingEntry& e) {
+    auto len = mask_to_len(e.mask);
+    if (!len) return false;                        // reject bad mask
+    t.insert(e.dest, *len, e);
+    return true;
+}
 
 RoutingTable::RoutingTable(const std::filesystem::path& routingTablePath) {
     if (!std::filesystem::exists(routingTablePath)) {
@@ -40,8 +98,18 @@ RoutingTable::RoutingTable(const std::filesystem::path& routingTablePath) {
 
 std::optional<RoutingEntry> RoutingTable::getRoutingEntry(ip_addr ip) {
     // TODO: Your code below
-
-    return routingEntries[0]; // Placeholder
+    HashLPM t;
+    std::unordered_map<int, uint32_t> entry_map{};
+    for (auto& r : this->routingEntries) {
+        add_route(t, r);
+    }
+    const RoutingEntry* r = t.lookup(ip);
+    if (r) {
+        return *r;
+    }else {
+        return {};
+    }
+    //return routingEntries[0]; // Placeholder
 }
 
 RoutingInterface RoutingTable::getRoutingInterface(const std::string& iface) {

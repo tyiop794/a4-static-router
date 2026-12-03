@@ -39,13 +39,15 @@ void ArpCache::loop() {
 void ArpCache::tick() {
     std::unique_lock lock(mutex);
     // TODO: Your code here
+    // check to see if cache has been updated with pending ip addresses?
 
 
     // TODO: Your code should end here
 
     // Remove entries that have been in the cache for too long
     std::erase_if(entries, [this](const auto& entry) {
-        return std::chrono::steady_clock::now() - entry.second.timeAdded >= entryTimeout;
+        //return std::chrono::steady_clock::now() - entry.second.timeAdded >= entryTimeout;
+        return std::chrono::steady_clock::now() - entry.timeAdded >= entryTimeout;
     });
 }
 
@@ -53,13 +55,19 @@ void ArpCache::addEntry(uint32_t ip, const mac_addr& mac) {
     std::unique_lock lock(mutex);
 
     // TODO: Your code below
-
+    ArpEntry e;
+    e.mac = mac;
+    e.timeAdded = std::chrono::steady_clock::now();
+    this->entries[ip] = e;
 }
 
 std::optional<mac_addr> ArpCache::getEntry(uint32_t ip) {
     std::unique_lock lock(mutex);
 
     // TODO: Your code below
+    if (entries.find(ip) != entries.end()) {
+        return entries[ip].mac;
+    }
 
     return std::nullopt; // Placeholder
 }
@@ -67,6 +75,12 @@ std::optional<mac_addr> ArpCache::getEntry(uint32_t ip) {
 void ArpCache::queuePacket(uint32_t ip, const Packet& packet, const std::string& iface) {
     std::unique_lock lock(mutex);
 
-    // TODO: Your code below
+    if (this->waiting.find(ip) == this->waiting.end()) {
+        // create entry here
+        this->waiting[ip] = {};
+
+        // TODO: we also need to send ARP request
+    }
+    this->waiting[ip].push_back(Pending{packet, iface});
 
 }

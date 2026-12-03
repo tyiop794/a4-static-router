@@ -14,7 +14,13 @@
 
 struct ArpEntry {
     std::chrono::steady_clock::time_point timeAdded;
+    mac_addr mac;
     // TODO: Fill in this struct... and maybe add more structs
+};
+
+struct Pending {
+    Packet packet;
+    std::string iface;
 };
 
 class ArpCache {
@@ -28,6 +34,8 @@ public:
 
     ~ArpCache();
 
+    //std::unordered_map<ip_addr, ArpEntry> entries{};
+    std::unordered_map<ip_addr, std::vector<Pending>> waiting{};
     void tick();
 
     void addEntry(uint32_t ip, const mac_addr& mac);
