@@ -25,6 +25,8 @@ private:
     std::shared_ptr<IPacketSender> packetSender;
 
     std::unique_ptr<ArpCache> arpCache;
+
+    void doArp(const Packet& packet, const std::string& inter);
 };
 
 

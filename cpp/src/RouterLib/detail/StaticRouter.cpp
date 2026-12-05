@@ -2,6 +2,9 @@
 
 #include <spdlog/spdlog.h>
 #include <cstring>
+#include <utility>
+#include <algorithms>
+
 
 #include "protocol.h"
 #include "utils.h"
@@ -36,7 +39,7 @@ void StaticRouter::handlePacket(std::vector<uint8_t> packet, std::string iface)
     //
     // get the ip header
 
-    sr_ip_hdr_t *ip_header = reinterpret_cast<sr_ip_hdr_t*>(packet.data());
+    /*sr_ip_hdr_t *ip_header = reinterpret_cast<sr_ip_hdr_t*>(packet.data());
     // verify checksum of packet
     if (cksum(packet.data(), packet.size()) != ip_header->ip_sum) {
         spdlog::error("Packet's checksum is invalid; packet is corrupt");
@@ -72,6 +75,132 @@ void StaticRouter::handlePacket(std::vector<uint8_t> packet, std::string iface)
         // send to MAC address
     }else {
         // send request for next-hop IP
+    }*/
+
+    //i think the above draft is wrong because it reads at byte 0, checksums whole frame, and if lookup is empty it reads entry.dest, should be using entry.gateway for nexthop
+
+    //easier way will be to check if ethheader, then use the handling below
+    //either call the doarp function or the doipv4 function
+
+    sr_ethernet_hdr_t ethhead{};
+
+    std::memcpy(&ethhead, packet.data(), sizeof(ethhead));
+
+    const auto ethtype = ntohs(ethhead.ether_type);
+
+    //if arp then doarp, if ip then ipv4
+
+    if (ethtype == ethertype_arp) {
+        doArp(packet, iface);
+    }
+
+    if (ethtype == ethertype_ip) {
+        //havent implemented ipv4 yet, but similar manner to arp
+        doipv4();
     }
 
 }
+
+void StaticRouter::doArp(const Packet& packet, const std::string& inter) {
+    //ethernets size + frame size
+
+    auto ethsize = sizeof(sr_ethernet_hdr);
+
+    //frame should be eth + srarphd
+    auto framesize = ethsize + sizeof(sr_arp_hdr);
+
+    //if frames larger, return
+
+    if (packet.size() < framesize) {
+        return;//early
+    }
+
+    sr_arp_hdr_t times{};
+
+    //memory copy
+    int mem = 0;
+    bool donemem = false;
+
+    std::memcpy(&times, packet.data() + ethsize, sizeof(times));
+
+    //tranfer to ntoh, op hrd pro
+
+    auto op = ntohs(times.ar_op);
+    auto hrd = ntohs(times.ar_hrd);
+    auto pro = ntohs(times.ar_pro);
+
+    bool cond = times.ar_sha[0] & 0x01 != 0;
+
+    if (op != arp_op_request || pro != ethertype_ip || hrd != arp_hrd_ethernet) {
+        return;
+    }
+
+    //size, cond
+
+    if (cond || times.ar_hln != ETHER_ADDR_LEN || times.ar_pln != size) {
+        return;
+    }
+
+    //interfaces and incoming
+
+    const auto& face = routingTable->getRoutingInterfaces();
+
+    const auto allin = interfaces.find(inter);
+
+    if (allin == face.end() || times.ar_tip != allin->second.ip) {
+        return;
+    }
+
+    donemem = true;
+    mem = 1;
+
+    const auto& rface = allin->second;
+
+    sr_ethernet_hdr_t repeth{};
+
+    repeth.ether_type = htons(ethertype_arp);
+    //set eth type
+    //memcpy
+
+    std::memcpy(repeth.ether_dhost, times.ar_sha, ETHER_ADDR_LEN);
+    std::memcpy(repeth.ether_shost, rface.mac.data(), ETHER_ADDR_LEN);
+
+    //use the eth again, ipv4
+
+    sr_arp_hdr_t nextarp = times;
+    auto newop = htons(arp_op_reply);
+    nextarp.ar_op = newop;
+
+    //set sip, tip then memcpy
+
+    nextarp.ar_sip = rface.ip;
+    nextarp.ar_tip = times.ar_sip;
+
+    std::memcpy(nextarp.ar_sha, rface.mac.data(), ETHER_ADDR_LEN);
+    std::memcpy(nextarp.ar_tha, times.ar_sha, ETHER_ADDR_LEN);
+
+    auto newarp = nextarp;
+
+    auto newsha = nextarp.ar_sha;
+    auto newtha = nextarp.ar_tha;
+
+    //create packet, memcpy then packetsend
+
+    Packet saverep(framesize);
+
+    //cp memcpy
+
+    std::memcpy(saverep.data(), &repeth, sizeof(repeth));
+    //sec memcpy
+
+    auto repethsize = sizeof(repeth);
+    auto rfacemac = rface.mac.data();
+
+    std::memcpy(saverep.data() + ethsize, &nextarp, sizeof(nextarp));
+
+    //send packet using saverep, inter
+    packetSender->sendPacket(std::move(saverep), inter);
+
+}
+
+void StaticRouter doipv4()

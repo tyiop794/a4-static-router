@@ -46,8 +46,10 @@ void ArpCache::tick() {
 
     // Remove entries that have been in the cache for too long
     std::erase_if(entries, [this](const auto& entry) {
-        //return std::chrono::steady_clock::now() - entry.second.timeAdded >= entryTimeout;
-        return std::chrono::steady_clock::now() - entry.timeAdded >= entryTimeout;
+        
+        return std::chrono::steady_clock::now() - entry.second.timeAdded >= entryTimeout;
+
+        //the above one should be correct? return std::chrono::steady_clock::now() - entry.timeAdded >= entryTimeout;
     });
 }
 
