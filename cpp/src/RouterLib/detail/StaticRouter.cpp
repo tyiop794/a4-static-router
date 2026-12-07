@@ -203,7 +203,7 @@ void StaticRouter::doArp(const Packet& packet, const std::string& inter) {
 
 }
 
-void StaticRouter doipv4(Packet packet, const std::string& inter) {
+void StaticRouter::doipv4(Packet packet, const std::string& inter) {
     auto ethsize = sizeof(sr_ethernet_hdr_t);
     auto ipsize = sizeof(sr_ip_hdr_t);
 
