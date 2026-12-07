@@ -57,9 +57,11 @@ std::optional<int> mask_to_len(uint32_t mask) {
 
 
 bool add_route(HashLPM& t, const RoutingEntry& e) {
-    auto len = mask_to_len(e.mask);
+    //ntohl i think to fix error?, can revert if not fixed
+
+    auto len = mask_to_len(ntohl(e.mask));
     if (!len) return false;                        // reject bad mask
-    t.insert(e.dest, *len, e);
+    t.insert(ntohl(e.dest), *len, e);
     return true;
 }
 
@@ -103,7 +105,9 @@ std::optional<RoutingEntry> RoutingTable::getRoutingEntry(ip_addr ip) {
     for (auto& r : this->routingEntries) {
         add_route(t, r);
     }
-    const RoutingEntry* r = t.lookup(ip);
+
+    //i think ntohl fixes the error here
+    const RoutingEntry* r = t.lookup(ntohl(ip));
     if (r) {
         return *r;
     }else {

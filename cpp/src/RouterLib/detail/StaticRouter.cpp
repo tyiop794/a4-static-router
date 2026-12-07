@@ -236,6 +236,10 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
 
     //check for cksum != checksum
 
+    if (cksum(&ips, ipsize) != 0xffff) {
+        return;
+    }
+
     auto& ifaces = routingTable->getRoutingInterfaces();
     auto req = 8;
     auto reply = 0;
@@ -248,11 +252,27 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
 
     bool routing = std::any_of(ifaces.begin(), ifaces.end(), [&ips](const auto& curr) {return curr.second.ip == ips.ip_dst;});
 
+    if (!routing) {
+        return;
+    }
+
+    //i think rest error checks are inway ifaces.end, ips, ntohsips.ip_off
+
+    if (inway == ifaces.end() || ips.ip_p != ip_protocol_icmp) {
+        return;
+    }
+
+    
+    
     //correct check, routing = forrouter
 
     //iplength - ipsize check
 
     if (iplength - ipsize < sizeof(sr_icmp_hdr_t) + 2 * sizeof(u_int16_t)) {
+        return;
+    }
+
+    if (ntohs(ips.ip_off) & (IP_MF | IP_OFFMASK) != 0) {
         return;
     }
 
@@ -268,6 +288,17 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
 
     //error check
 
+    if (cmphead.icmp_type != req) {
+        return;
+    }
+
+    auto tempy = static_cast<int>(iplength - ipsize);
+
+    //i think this fixes echo test
+    if (cmphead.icmp_code != 0 || cksum(icmp, tempy) != 0xffff) {
+        return;
+    }
+
     //send the reply back
 
     sr_ethernet_hdr_t ethhead{};
@@ -280,6 +311,7 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
 
     auto currsource = ips.ip_src;
     ips.ip_src = ips.ip_dst;
+    ips.ip_dst = currsource;
     ips.ip_ttl = INIT_TTL;
     ips.ip_sum = 0;
     ips.ip_sum = cksum(&ips, ipsize);
