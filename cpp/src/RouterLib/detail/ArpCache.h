@@ -19,8 +19,10 @@ struct ArpEntry {
 };
 
 struct Pending {
-    Packet packet;
+    std::vector<Packet> packets;
+    int num_reqs;
     std::string iface;
+    std::chrono::steady_clock::time_point req_sent;
 };
 
 class ArpCache {
@@ -35,7 +37,7 @@ public:
     ~ArpCache();
 
     //std::unordered_map<ip_addr, ArpEntry> entries{};
-    std::unordered_map<ip_addr, std::vector<Pending>> waiting{};
+    std::unordered_map<ip_addr, Pending> waiting{};
     void tick();
 
     void addEntry(uint32_t ip, const mac_addr& mac);

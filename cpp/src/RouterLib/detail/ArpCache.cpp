@@ -70,6 +70,35 @@ void ArpCache::tick() {
     std::unique_lock lock(mutex);
     // TODO: Your code here
     // check to see if cache has been updated with pending ip addresses?
+    for (auto &[ip, pending] : this->waiting) {
+        auto entry = this->getEntry(ip);
+        // if we now have the entry, send the packets out
+        if (entry) {
+            // fill in the packet with the new MAC address
+            // this is handled by the static router
+            for (auto &packet : pending.packets) {
+                sr_ethernet_hdr_t *eth = reinterpret_cast<sr_ethernet_hdr_t*>(packet.data());
+                
+                RoutingInterface riface = routingTable->getRoutingInterface(pending.iface);
+                memcpy(eth->ether_dhost, (*entry).data(), 6);
+                memcpy(eth->ether_shost, &riface.mac, 6); 
+                packetSender->sendPacket(packet, pending.iface);
+            }
+        }else {
+            // didn't find the entry; go ahead and resend
+            if (std::chrono::steady_clock::now() - this->waiting[ip].req_sent > this->resendInterval) {
+                RoutingInterface ri = routingTable->getRoutingInterface(pending.iface);
+                unsigned int len;
+                Packet req = build_arp_request(ri.mac, ri.ip, ip, &len);
+                packetSender->sendPacket(req, pending.iface);
+                this->waiting[ip].num_reqs++;
+                if (this->waiting[ip].num_reqs == 7) {
+                    // ICMP destination host unreachable send
+                }
+            }
+            //this->waiting[ip].num_reqs++;
+        }
+    }
 
 
     // TODO: Your code should end here
@@ -108,6 +137,7 @@ void ArpCache::queuePacket(uint32_t ip, const Packet& packet, const std::string&
     if (this->waiting.find(ip) == this->waiting.end()) {
         // create entry here
         this->waiting[ip] = {};
+        this->waiting[ip].iface = iface;
 
         sr_arp_hdr_t header;
         // TODO: we also need to send ARP request
@@ -117,7 +147,10 @@ void ArpCache::queuePacket(uint32_t ip, const Packet& packet, const std::string&
         unsigned int len;
         Packet req = build_arp_request(ri.mac, ri.ip, ip, &len);
         packetSender->sendPacket(req, iface);
+        this->waiting[ip].num_reqs++;
+        this->waiting[ip].req_sent = std::chrono::steady_clock::now();
         
     }
-    this->waiting[ip].push_back(Pending{packet, iface});
+    this->waiting[ip].packets.push_back(packet);
+    //this->waiting[ip].push_back(Pending{packet, iface});
 }
