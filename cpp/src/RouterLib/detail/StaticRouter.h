@@ -27,6 +27,7 @@ private:
     std::unique_ptr<ArpCache> arpCache;
 
     void doArp(const Packet& packet, const std::string& inter);
+    void doipv4(Packet packet, const std::string& inter);
 };
 
 

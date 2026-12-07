@@ -3,7 +3,7 @@
 #include <spdlog/spdlog.h>
 #include <cstring>
 #include <utility>
-#include <algorithms>
+#include <algorithm>
 
 
 #include "protocol.h"
@@ -96,7 +96,7 @@ void StaticRouter::handlePacket(std::vector<uint8_t> packet, std::string iface)
 
     if (ethtype == ethertype_ip) {
         //havent implemented ipv4 yet, but similar manner to arp
-        doipv4();
+        doipv4(std::move(packet), iface);
     }
 
 }
@@ -137,7 +137,7 @@ void StaticRouter::doArp(const Packet& packet, const std::string& inter) {
 
     //size, cond
 
-    if (cond || times.ar_hln != ETHER_ADDR_LEN || times.ar_pln != size) {
+    if (cond || times.ar_hln != ETHER_ADDR_LEN || times.ar_pln != sizeof(ip_addr)) {
         return;
     }
 
@@ -145,7 +145,7 @@ void StaticRouter::doArp(const Packet& packet, const std::string& inter) {
 
     const auto& face = routingTable->getRoutingInterfaces();
 
-    const auto allin = interfaces.find(inter);
+    const auto allin = face.find(inter);
 
     if (allin == face.end() || times.ar_tip != allin->second.ip) {
         return;
@@ -203,4 +203,107 @@ void StaticRouter::doArp(const Packet& packet, const std::string& inter) {
 
 }
 
-void StaticRouter doipv4()
+void StaticRouter doipv4(Packet packet, const std::string& inter) {
+    auto ethsize = sizeof(sr_ethernet_hdr_t);
+    auto ipsize = sizeof(sr_ip_hdr_t);
+
+    //defined size
+
+    //check if the packet is less than both
+
+    if (packet.size() < ethsize + ipsize) {
+        return;
+    }
+
+    sr_ip_hdr_t ips{};
+
+    //memcpy
+    std::memcpy(&ips, packet.data() + ethsize, ipsize);
+
+    auto iplength = ntohs(ips.ip_len);
+    auto previp = ipsize;
+    auto ethprev = ethsize;
+
+    //early checks
+
+    if (ips.ip_v != 4 || ips.ip_hl != 5 || iplength < ipsize) {
+        return;
+    }
+
+    if (iplength > packet.size() - ethsize || ips.ip_ttl == 0) {
+        return;
+    }
+
+    //check for cksum != checksum
+
+    auto& ifaces = routingTable->getRoutingInterfaces();
+    auto req = 8;
+    auto reply = 0;
+
+    //incoming inter
+
+    auto inway = ifaces.find(inter);
+
+    //can use bool w any of
+
+    bool routing = std::any_of(ifaces.begin(), ifaces.end(), [&ips](const auto& curr) {return curr.second.ip == ips.ip_dst;});
+
+    //correct check, routing = forrouter
+
+    //iplength - ipsize check
+
+    if (iplength - ipsize < sizeof(sr_icmp_hdr_t) + 2 * sizeof(u_int16_t)) {
+        return;
+    }
+
+    auto* icmp = packet.data() + ethsize + ipsize;
+    //icmpoffset is ethsize + ipsize
+
+    sr_icmp_hdr_t cmphead{};
+    auto cmpsize = ethsize;
+    
+
+    std::memcpy(&cmphead, icmp, sizeof(cmphead));
+    cmpsize += ipsize;
+
+    //error check
+
+    //send the reply back
+
+    sr_ethernet_hdr_t ethhead{};
+    std::memcpy(&ethhead, packet.data(), ethsize);
+    auto sec = routing;
+
+    std::memcpy(ethhead.ether_dhost, ethhead.ether_shost, ETHER_ADDR_LEN);
+    std::memcpy(ethhead.ether_shost, inway->second.mac.data(), ETHER_ADDR_LEN);
+    //   std::memcpy(ethhead.ether_shost, ethhead.ether_dhost, ETHER_ADDR_LEN);
+
+    auto currsource = ips.ip_src;
+    ips.ip_src = ips.ip_dst;
+    ips.ip_ttl = INIT_TTL;
+    ips.ip_sum = 0;
+    ips.ip_sum = cksum(&ips, ipsize);
+
+    //imcp header change
+    cmphead.icmp_type = 0;
+    //reply is 0
+
+    cmphead.icmp_sum = 0;
+    std::memcpy(icmp, &cmphead, sizeof(cmphead));
+    cmphead.icmp_sum = cksum(icmp, static_cast<int>(iplength - ipsize));
+
+    //memcpy
+    std::memcpy(icmp, &cmphead, sizeof(cmphead));
+
+    auto bytes = cmphead.icmp_type;
+
+    std::memcpy(packet.data(), &ethhead, ethsize);
+    std::memcpy(packet.data() + ethsize, &ips, ipsize);
+    //resize to eth _ iplenght
+
+    packet.resize(ethsize + iplength);
+    packetSender->sendPacket(std::move(packet), inter);
+
+
+
+}
