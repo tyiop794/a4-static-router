@@ -7,10 +7,16 @@
 #include <optional>
 #include <memory>
 #include <mutex>
+#include <atomic>
 
 #include "IPacketSender.h"
 #include "RouterTypes.h"
 #include "IRoutingTable.h"
+
+struct ArpSend{
+    uint32_t ip;
+    std::string iface;
+};
 
 struct ArpEntry {
     std::chrono::steady_clock::time_point timeAdded;
@@ -21,6 +27,8 @@ struct ArpEntry {
 struct Pending {
     Packet packet;
     std::string iface;
+    int ttl = 8; //if this becomes 0 then drop
+    std::chrono::steady_clock::time_point sentTime;
 };
 
 class ArpCache {
@@ -43,6 +51,10 @@ public:
     std::optional<mac_addr> getEntry(uint32_t ip);
 
     void queuePacket(uint32_t ip, const Packet& packet, const std::string& iface);
+
+    void sendArp(uint32_t ip, const std::string& iface);
+
+    void sendIcmp(Packet& packet, uint32_t type, uint32_t code);
 
 private:
     void loop();
