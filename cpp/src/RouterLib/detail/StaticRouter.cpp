@@ -256,6 +256,9 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
         return;
     }
 
+    sr_ethernet_hdr_t testeth{};
+    std::memcpy(&testeth, packet.data(), ethsize);
+
     auto& ifaces = routingTable->getRoutingInterfaces();
     auto req = 8;
     auto reply = 0;
@@ -264,22 +267,63 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
 
     auto inway = ifaces.find(inter);
 
+    if (inway == ifaces.end()){
+        return;
+    }
+
     //can use bool w any of
 
     bool routing = std::any_of(ifaces.begin(), ifaces.end(), [&ips](const auto& curr) {return curr.second.ip == ips.ip_dst;});
 
     if (!routing) {
+        if(ips.ip_ttl <= 1){
+            arpCache->sendIcmp(packet, 11, 0);
+            return;
+        }
+        auto e = routingTable->getRoutingEntry(ips.ip_dst);
+        if(!e){
+            arpCache->sendIcmp(packet, 3, 0);
+            return;
+        }
+
+        ips.ip_ttl--;
+        ips.ip_sum = 0;
+        ips.ip_sum = cksum(&ips, ipsize);
+        memcpy(packet.data() + ethsize, &ips, ipsize);
+
+        RoutingInterface face = routingTable->getRoutingInterface(e->iface);
+        uint32_t nextip;
+        if(e->gateway == 0){
+            nextip = ips.ip_dst;
+        }else{
+            nextip = e->gateway;
+        }
+
+        sr_ethernet_hdr_t ethhead{};
+        std::memcpy(&ethhead.ether_shost, face.mac.data(), ETHER_ADDR_LEN);
+        ethhead.ether_type = htons(ethertype_ip);
+
+        std::optional<mac_addr> nextmac = arpCache->getEntry(nextip);
+        if (nextmac) {
+            std::memcpy(ethhead.ether_dhost, nextmac->data(), ETHER_ADDR_LEN);
+            std::memcpy(packet.data(), &ethhead, ethsize);
+            packetSender->sendPacket(std::move(packet), e->iface);
+        } else {
+            std::memcpy(packet.data(), &ethhead, ethsize);
+            arpCache->queuePacket(nextip, packet, e->iface);
+        }
         return;
     }
 
     //i think rest error checks are inway ifaces.end, ips, ntohsips.ip_off
 
-    if (inway == ifaces.end() || ips.ip_p != ip_protocol_icmp) {
+    if (ips.ip_p != ip_protocol_icmp) {
+        if(ips.ip_p == ip_protocol_tcp || ips.ip_p == ip_protocol_udp){
+            arpCache->sendIcmp(packet, 3, 3);
+        }
         return;
     }
 
-    
-    
     //correct check, routing = forrouter
 
     //iplength - ipsize check
@@ -315,22 +359,13 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
         return;
     }
 
-    //send the reply back
-
-    sr_ethernet_hdr_t ethhead{};
-    std::memcpy(&ethhead, packet.data(), ethsize);
-    auto sec = routing;
-
-    std::memcpy(ethhead.ether_dhost, ethhead.ether_shost, ETHER_ADDR_LEN);
-    std::memcpy(ethhead.ether_shost, inway->second.mac.data(), ETHER_ADDR_LEN);
-    //   std::memcpy(ethhead.ether_shost, ethhead.ether_dhost, ETHER_ADDR_LEN);
-
     auto currsource = ips.ip_src;
     ips.ip_src = ips.ip_dst;
     ips.ip_dst = currsource;
     ips.ip_ttl = INIT_TTL;
     ips.ip_sum = 0;
     ips.ip_sum = cksum(&ips, ipsize);
+    memcpy(packet.data() + ethsize, &ips, ipsize);
 
     //imcp header change
     cmphead.icmp_type = 0;
@@ -339,19 +374,36 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
     cmphead.icmp_sum = 0;
     std::memcpy(icmp, &cmphead, sizeof(cmphead));
     cmphead.icmp_sum = cksum(icmp, static_cast<int>(iplength - ipsize));
-
-    //memcpy
     std::memcpy(icmp, &cmphead, sizeof(cmphead));
 
-    auto bytes = cmphead.icmp_type;
+    auto e = routingTable->getRoutingEntry(ips.ip_dst);
+    if(!e){
+        return;
+    }
 
-    std::memcpy(packet.data(), &ethhead, ethsize);
-    std::memcpy(packet.data() + ethsize, &ips, ipsize);
-    //resize to eth _ iplenght
+    RoutingInterface face = routingTable->getRoutingInterface(e->iface);
+    uint32_t nextip;
+    if(e->gateway == 0){
+        nextip = ips.ip_dst;
+    }else{
+        nextip = e->gateway;
+    }
 
-    packet.resize(ethsize + iplength);
-    packetSender->sendPacket(std::move(packet), inter);
+    sr_ethernet_hdr_t ethhead{};
+    std::memcpy(&ethhead.ether_shost, face.mac.data(), ETHER_ADDR_LEN);
+    ethhead.ether_type = htons(ethertype_ip);
 
-
-
+    std::optional<mac_addr> nextmac = arpCache->getEntry(nextip);
+    if (nextmac) {
+        std::memcpy(ethhead.ether_dhost, nextmac->data(), ETHER_ADDR_LEN);
+        std::memcpy(packet.data(), &ethhead, ethsize);
+        packetSender->sendPacket(std::move(packet), e->iface);
+    }else if (e->iface == inter && e->gateway == 0){
+        std::memcpy(ethhead.ether_dhost, testeth.ether_shost, ETHER_ADDR_LEN);
+        std::memcpy(packet.data(), &ethhead, ethsize);
+        packetSender->sendPacket(std::move(packet), e->iface);
+    } else {
+        std::memcpy(packet.data(), &ethhead, ethsize);
+        arpCache->queuePacket(nextip, packet, e->iface);
+    }
 }

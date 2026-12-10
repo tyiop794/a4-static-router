@@ -191,16 +191,16 @@ void ArpCache::addEntry(uint32_t ip, const mac_addr& mac) {
     std::unique_lock lock(mutex);
 
     // TODO: Your code below
+    auto it = waiting.find(ip);
+    if(it == waiting.end()){
+        return;
+    }
     ArpEntry e;
     e.mac = mac;
     e.timeAdded = std::chrono::steady_clock::now();
     this->entries[ip] = e;
-    std::vector<Pending> sending;
-    auto it = waiting.find(ip);
-    if(it != waiting.end()){
-        sending = it->second;
-        waiting.erase(it);
-    }
+    std::vector<Pending> sending = it->second;
+    waiting.erase(it);
     lock.unlock();
     for(size_t i = 0; i < sending.size(); ++i){
         Packet& packet = sending[i].packet;
