@@ -27,14 +27,14 @@ ArpCache::ArpCache(
 
 void ArpCache::sendArp(uint32_t ip, const std::string& iface){
 
-    RoutingInterface ifaceInfo = routingTable->getRoutingInterface(iface);
+    RoutingInterface face = routingTable->getRoutingInterface(iface);
 
     Packet arp(sizeof(sr_ethernet_hdr) + sizeof(sr_arp_hdr));
 
-    sr_ethernet_hdr_t ethHdr{};
+    sr_ethernet_hdr ethHdr{};
 
     std::memset(ethHdr.ether_dhost, 0xff, ETHER_ADDR_LEN);
-    std::memcpy(ethHdr.ether_shost, ifaceInfo.mac.data(), ETHER_ADDR_LEN);
+    std::memcpy(ethHdr.ether_shost, face.mac.data(), ETHER_ADDR_LEN);
     ethHdr.ether_type = htons(ethertype_arp);
 
     sr_arp_hdr arpHdr{};
@@ -43,13 +43,13 @@ void ArpCache::sendArp(uint32_t ip, const std::string& iface){
     arpHdr.ar_hln = ETHER_ADDR_LEN;
     arpHdr.ar_pln = sizeof(uint32_t);
     arpHdr.ar_op = htons(arp_op_request);
-    std::memcpy(arpHdr.ar_sha, ifaceInfo.mac.data(), ETHER_ADDR_LEN);
-    arpHdr.ar_sip = ifaceInfo.ip;
+    std::memcpy(arpHdr.ar_sha, face.mac.data(), ETHER_ADDR_LEN);
+    arpHdr.ar_sip = face.ip;
     std::memset(arpHdr.ar_tha, 0x00, ETHER_ADDR_LEN);
     arpHdr.ar_tip = ip;
 
-    std::memcpy(arp.data(), &ethHdr, sizeof(sr_ethernet_hdr_t));
-    std::memcpy(arp.data() + sizeof(sr_ethernet_hdr_t), &arpHdr, sizeof(sr_arp_hdr_t));
+    std::memcpy(arp.data(), &ethHdr, sizeof(sr_ethernet_hdr));
+    std::memcpy(arp.data() + sizeof(sr_ethernet_hdr), &arpHdr, sizeof(sr_arp_hdr));
 
     packetSender->sendPacket(arp, iface);
 }
@@ -67,7 +67,7 @@ void ArpCache::sendIcmp(Packet& packet, uint32_t type, uint32_t code){
         return;
     }
 
-    sr_icmp_t3_hdr_t icmpHdr{};
+    sr_icmp_t3_hdr icmpHdr{};
     icmpHdr.icmp_type = type;
     icmpHdr.icmp_code = code;
     icmpHdr.icmp_sum = 0;
@@ -81,7 +81,7 @@ void ArpCache::sendIcmp(Packet& packet, uint32_t type, uint32_t code){
     ipHdr.ip_v = 4;
     ipHdr.ip_hl = 5;
     ipHdr.ip_tos = 0;
-    ipHdr.ip_len = htons(sizeof(sr_ip_hdr_t) + sizeof(sr_icmp_t3_hdr_t));
+    ipHdr.ip_len = htons(sizeof(sr_ip_hdr) + sizeof(sr_icmp_t3_hdr));
     ipHdr.ip_id = 0;
     ipHdr.ip_off = htons(IP_DF);
     ipHdr.ip_ttl = 64;
@@ -95,7 +95,7 @@ void ArpCache::sendIcmp(Packet& packet, uint32_t type, uint32_t code){
     ipHdr.ip_dst = packetIp.ip_src;
     ipHdr.ip_sum = cksum(&ipHdr, sizeof(sr_ip_hdr));
 
-    RoutingInterface outIface = routingTable->getRoutingInterface(route->iface);
+    RoutingInterface face = routingTable->getRoutingInterface(route->iface);
     uint32_t nextHopIp;
     if(route->gateway == 0){
         nextHopIp = packetIp.ip_src;
@@ -107,7 +107,7 @@ void ArpCache::sendIcmp(Packet& packet, uint32_t type, uint32_t code){
     memcpy(sending.data() + sizeof(sr_ethernet_hdr) + sizeof(sr_ip_hdr), &icmpHdr, sizeof(sr_icmp_t3_hdr));
 
     sr_ethernet_hdr ethHdr{};
-    memcpy(ethHdr.ether_shost, outIface.mac.data(), ETHER_ADDR_LEN);
+    memcpy(ethHdr.ether_shost, face.mac.data(), ETHER_ADDR_LEN);
     ethHdr.ether_type = htons(ethertype_ip);
 
     std::optional<mac_addr> nextHopMac = getEntry(nextHopIp);
@@ -207,10 +207,10 @@ void ArpCache::addEntry(uint32_t ip, const mac_addr& mac) {
         if(packet.size() < sizeof(sr_ethernet_hdr)){
             continue;
         }
-        RoutingInterface outIface = routingTable->getRoutingInterface(sending[i].iface);
+        RoutingInterface face = routingTable->getRoutingInterface(sending[i].iface);
         sr_ethernet_hdr ethHdr{};
         memcpy(ethHdr.ether_dhost, mac.data(), ETHER_ADDR_LEN);
-        memcpy(ethHdr.ether_shost, outIface.mac.data(), ETHER_ADDR_LEN);
+        memcpy(ethHdr.ether_shost, face.mac.data(), ETHER_ADDR_LEN);
         ethHdr.ether_type = htons(ethertype_ip);
 
         memcpy(packet.data(), &ethHdr, sizeof(sr_ethernet_hdr));

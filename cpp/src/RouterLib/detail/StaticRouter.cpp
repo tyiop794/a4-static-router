@@ -129,11 +129,20 @@ void StaticRouter::doArp(const Packet& packet, const std::string& inter) {
     auto hrd = ntohs(times.ar_hrd);
     auto pro = ntohs(times.ar_pro);
 
-    bool cond = times.ar_sha[0] & 0x01 != 0;
+    bool cond = (times.ar_sha[0] & 0x01) != 0;
 
-    if (op != arp_op_request || pro != ethertype_ip || hrd != arp_hrd_ethernet) {
+
+    if (pro != ethertype_ip || hrd != arp_hrd_ethernet) {
         return;
     }
+    if (op != arp_op_request && op != arp_op_reply) {
+        return;
+    }
+
+
+    // if (op != arp_op_request || pro != ethertype_ip || hrd != arp_hrd_ethernet) {
+    //     return;
+    // }
 
     //size, cond
 
@@ -148,6 +157,13 @@ void StaticRouter::doArp(const Packet& packet, const std::string& inter) {
     const auto allin = face.find(inter);
 
     if (allin == face.end() || times.ar_tip != allin->second.ip) {
+        return;
+    }
+
+    if (op == arp_op_reply) {
+        mac_addr mac;
+        std::memcpy(mac.data(), times.ar_sha, ETHER_ADDR_LEN);
+        arpCache->addEntry(times.ar_sip, mac);
         return;
     }
 
@@ -272,7 +288,7 @@ void StaticRouter::doipv4(Packet packet, const std::string& inter) {
         return;
     }
 
-    if (ntohs(ips.ip_off) & (IP_MF | IP_OFFMASK) != 0) {
+    if ((ntohs(ips.ip_off) & (IP_MF | IP_OFFMASK)) != 0) {
         return;
     }
 
